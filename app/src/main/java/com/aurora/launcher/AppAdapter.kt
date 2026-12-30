@@ -1,7 +1,6 @@
 package com.aurora.launcher
 
 import android.content.pm.ResolveInfo
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.SoundEffectConstants
@@ -32,20 +31,13 @@ class AppAdapter(
     }
 
     override fun onBindViewHolder(holder: AppVH, position: Int) {
+        holder.itemView.background = cardBackground(holder.itemView)
         if (includeAddTile && position == apps.size) {
             holder.imgBanner.visibility = View.GONE
             holder.appName.visibility = View.GONE
             holder.addApp.visibility = View.VISIBLE
-            holder.itemView.background = GradientDrawable().apply {
-                cornerRadius = 20f * holder.itemView.resources.displayMetrics.density
-                setColor(0x553C5670)
-                setStroke(
-                    holder.itemView.resources.displayMetrics.density.toInt().coerceAtLeast(1),
-                    0x88FFFFFF.toInt()
-                )
-            }
             holder.itemView.setOnFocusChangeListener { view, focused ->
-                view.applyTvOSFocus(focused, 1.12f)
+                view.applyTvOSFocus(focused, 1.07f)
                 if (focused) view.playSoundEffect(SoundEffectConstants.CLICK)
             }
             holder.itemView.setOnClickListener { onAddAppClicked() }
@@ -62,32 +54,28 @@ class AppAdapter(
         holder.addApp.visibility = View.GONE
         holder.imgBanner.visibility = View.VISIBLE
         holder.appName.visibility = View.VISIBLE
-        holder.imgBanner.setImageDrawable(info.activityInfo.loadBanner(pm) ?: info.loadIcon(pm))
+        holder.imgBanner.setImageDrawable(info.loadIcon(pm))
         holder.appName.text = label
 
-        val tint = preferences.getString("color_${info.activityInfo.packageName}", null)
-        val bgColor = try {
-            Color.parseColor(tint ?: "#26FFFFFF")
-        } catch (_: IllegalArgumentException) {
-            Color.parseColor("#26FFFFFF")
-        }
-        holder.itemView.background = GradientDrawable().apply {
-            cornerRadius = 20f * context.resources.displayMetrics.density
-            setColor(bgColor)
-            setStroke(
-                context.resources.displayMetrics.density.toInt().coerceAtLeast(1),
-                0x55FFFFFF
-            )
-        }
-
         holder.itemView.setOnFocusChangeListener { view, hasFocus ->
-            view.applyTvOSFocus(hasFocus, 1.12f)
+            view.applyTvOSFocus(hasFocus, 1.07f)
             if (hasFocus) {
                 view.playSoundEffect(SoundEffectConstants.CLICK)
                 onAppFocused(label)
             }
         }
         holder.itemView.setOnClickListener { onAppClicked(info, holder.itemView) }
+    }
+
+    private fun cardBackground(view: View) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(0x38FFFFFF, 0x18141418, 0x80141418.toInt())
+    ).apply {
+        cornerRadius = 20f * view.resources.displayMetrics.density
+        setStroke(
+            view.resources.displayMetrics.density.toInt().coerceAtLeast(1),
+            0x55FFFFFF.toInt()
+        )
     }
 
     override fun getItemCount(): Int = apps.size + if (includeAddTile) 1 else 0

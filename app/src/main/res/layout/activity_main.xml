@@ -35,6 +35,11 @@
             android:layout_height="match_parent"
             android:background="@drawable/scrim_bottom" />
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/scrim_right" />
+
         <RelativeLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -104,20 +109,47 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/btnMenu"
-                android:layout_width="58dp"
+            <LinearLayout
+                android:id="@+id/topBar"
+                android:layout_width="wrap_content"
                 android:layout_height="58dp"
                 android:layout_alignParentTop="true"
                 android:layout_alignParentEnd="true"
-                android:background="@drawable/pill_bg"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:text="≡"
-                android:textColor="#FFFFFFFF"
-                android:textSize="30sp"
-                android:textStyle="bold" />
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnInputs"
+                    style="@style/GlassPillButton"
+                    android:layout_marginEnd="8dp"
+                    android:text="Inputs" />
+
+                <TextView
+                    android:id="@+id/btnWifi"
+                    style="@style/GlassPillButton"
+                    android:layout_marginEnd="8dp"
+                    android:text="Wi-Fi" />
+
+                <TextView
+                    android:id="@+id/btnHome"
+                    style="@style/GlassPillButton"
+                    android:layout_marginEnd="8dp"
+                    android:text="Home" />
+
+                <ImageButton
+                    android:id="@+id/btnMenu"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="@drawable/pill_bg"
+                    android:clickable="true"
+                    android:contentDescription="Open Control Center"
+                    android:focusable="true"
+                    android:padding="16dp"
+                    android:src="@drawable/ic_sliders"
+                    android:tint="#FFFFFFFF" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvFocusedApp"
@@ -139,10 +171,8 @@
                 android:layout_height="wrap_content"
                 android:layout_above="@id/gridApps"
                 android:layout_marginBottom="14dp"
-                android:background="@drawable/dock_bg"
                 android:clipChildren="false"
-                android:clipToPadding="false"
-                android:padding="14dp">
+                android:clipToPadding="false">
 
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/rvDock"
@@ -150,6 +180,8 @@
                     android:layout_height="108dp"
                     android:clipChildren="false"
                     android:clipToPadding="false"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:overScrollMode="never" />
             </FrameLayout>
 
@@ -160,6 +192,8 @@
                 android:layout_alignParentBottom="true"
                 android:clipChildren="false"
                 android:clipToPadding="false"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
                 android:overScrollMode="never" />
         </RelativeLayout>
     </FrameLayout>
@@ -175,7 +209,7 @@
 
     <ScrollView
         android:id="@+id/controlPanel"
-        android:layout_width="440dp"
+        android:layout_width="520dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
         android:layout_marginTop="24dp"
@@ -240,22 +274,41 @@
         android:id="@+id/welcomeOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#E6000000"
-        android:clickable="false"
+        android:background="#FF000000"
+        android:clickable="true"
         android:focusable="false"
         android:focusableInTouchMode="false"
         android:visibility="gone">
 
-        <TextView
-            android:id="@+id/welcomeOverlayText"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:fontFamily="sans-serif-light"
             android:gravity="center"
-            android:letterSpacing="0.04"
-            android:text="Welcome back Kailas"
-            android:textColor="#FFFFFFFF"
-            android:textSize="36sp" />
+            android:orientation="vertical"
+            android:padding="32dp">
+
+            <TextView
+                android:id="@+id/welcomeOverlayText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif"
+                android:gravity="center"
+                android:letterSpacing="0.035"
+                android:shadowColor="#4DFFFFFF"
+                android:shadowRadius="18"
+                android:text="Welcome back"
+                android:textColor="#FFFFFFFF"
+                android:textSize="40sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:letterSpacing="0.12"
+                android:text="Kailas"
+                android:textColor="#88FFFFFF"
+                android:textSize="15sp" />
+        </LinearLayout>
     </FrameLayout>
 </FrameLayout>

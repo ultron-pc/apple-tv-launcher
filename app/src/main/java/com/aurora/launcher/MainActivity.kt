@@ -2,6 +2,7 @@ package com.aurora.launcher
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -11,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.net.wifi.WifiManager
@@ -53,6 +55,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_PINNED_APPS = "pinned_packages"
         private const val KEY_APP_ORDER = "app_order"
         private const val KEY_SLEEP_MINUTES = "sleep_minutes"
+        private const val KEY_SLEEP_DEADLINE = "sleep_deadline"
         private const val KEY_PIN_ENABLED = "pin_enabled"
         private const val KEY_PIN = "parent_pin"
         private const val KEY_PROFILE_IDS = "profile_ids"
@@ -75,6 +78,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var controlPanelContent: LinearLayout
     private lateinit var welcomeCard: View
     private lateinit var welcomeOverlay: View
+    private lateinit var welcomeOverlayText: TextView
     private lateinit var tvGreeting: TextView
     private lateinit var tvWelcomeGreeting: TextView
     private lateinit var tvWelcomeName: TextView
@@ -88,6 +92,7 @@ class MainActivity : AppCompatActivity() {
     private var rotationRunnable: Runnable? = null
     private var welcomeRunnable: Runnable? = null
     private var welcomeOverlayRunnable: Runnable? = null
+    private var sleepTimerButton: TextView? = null
     private var permissionRequestStarted = false
     private var permissionPromptedThisSession = false
     private var activityResumed = false
@@ -102,6 +107,7 @@ class MainActivity : AppCompatActivity() {
             if (intent.action == Intent.ACTION_SCREEN_ON) {
                 wakeFromAmbientOrSleep()
                 showWelcome()
+                showWelcomeOverlay()
             }
         }
     }
@@ -143,36 +149,48 @@ class MainActivity : AppCompatActivity() {
         controlPanelContent = findViewById(R.id.controlPanelContent)
         welcomeCard = findViewById(R.id.welcomeCard)
         welcomeOverlay = findViewById(R.id.welcomeOverlay)
+        welcomeOverlayText = findViewById(R.id.welcomeOverlayText)
         tvGreeting = findViewById(R.id.tvGreeting)
         tvWelcomeGreeting = findViewById(R.id.tvWelcomeGreeting)
         tvWelcomeName = findViewById(R.id.tvWelcomeName)
         tvFocusedApp = findViewById(R.id.tvFocusedApp)
         rvDock = findViewById(R.id.rvDock)
         gridApps = findViewById(R.id.gridApps)
-        showWelcomeOverlay()
-
         initializeProfilesAndApps()
         configureAppRows()
         updateGreeting()
         buildControlCenter()
 
-        findViewById<TextView>(R.id.btnMenu).apply {
-            contentDescription = "Open Control Center"
+        findViewById<TextView>(R.id.btnInputs).apply {
+            setOnClickListener { openInputDisplaySettings() }
+            setOnFocusChangeListener { view, focused -> view.applyTvOSFocus(focused, 1.05f) }
+        }
+        findViewById<TextView>(R.id.btnWifi).apply {
+            setOnClickListener { openWifiSettings() }
+            setOnFocusChangeListener { view, focused -> view.applyTvOSFocus(focused, 1.05f) }
+        }
+        findViewById<TextView>(R.id.btnHome).apply {
+            setOnClickListener { returnToHome() }
+            setOnFocusChangeListener { view, focused -> view.applyTvOSFocus(focused, 1.05f) }
+        }
+        findViewById<View>(R.id.btnMenu).apply {
             setOnClickListener { toggleControlPanel() }
             setOnFocusChangeListener { view, hasFocus -> view.applyTvOSFocus(hasFocus, 1.08f) }
         }
         controlScrim.setOnClickListener { closeControlPanel(restoreDockFocus = true) }
         controlPanel.setOnClickListener { }
+        welcomeOverlay.setOnClickListener { dismissWelcomeOverlay() }
         registerScreenReceiver()
         showWelcome()
         rvDock.requestFocus()
+        if (savedInstanceState == null) showWelcomeOverlay()
     }
 
     override fun onResume() {
         super.onResume()
         activityResumed = true
-        showWelcomeOverlay()
         updateGreeting()
+        updateTopBarWifiStatus()
         resetIdleTimers()
         loadWallpaperFromPreferences()
         scheduleWallpaperRotation()
@@ -192,6 +210,7 @@ class MainActivity : AppCompatActivity() {
         welcomeRunnable?.let(handler::removeCallbacks)
         welcomeOverlayRunnable?.let(handler::removeCallbacks)
         welcomeOverlay.animate().cancel()
+        sleepTimerButton = null
         if (screenReceiverRegistered) unregisterReceiver(screenOnReceiver)
         bgVideo.stopPlayback()
         super.onDestroy()
@@ -199,6 +218,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (welcomeOverlay.visibility == View.VISIBLE && isWelcomeSkipKey(event.keyCode)) {
+                dismissWelcomeOverlay()
+                return true
+            }
             dismissWelcome()
             wakeFromAmbientOrSleep()
             resetIdleTimers()
@@ -212,6 +235,16 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun isWelcomeSkipKey(keyCode: Int): Boolean = keyCode in setOf(
+        KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_BACK
+    )
+
     override fun onUserInteraction() {
         super.onUserInteraction()
         dismissWelcome()
@@ -221,7 +254,9 @@ class MainActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (controlPanelOpen) {
+        if (welcomeOverlay.visibility == View.VISIBLE) {
+            dismissWelcomeOverlay()
+        } else if (controlPanelOpen) {
             closeControlPanel(restoreDockFocus = true)
         } else if (uiOverlay.visibility != View.VISIBLE || ambientMode) {
             wakeFromAmbientOrSleep()
@@ -365,6 +400,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildControlCenter() {
         controlPanelContent.removeAllViews()
+        sleepTimerButton = null
         val title = TextView(this).apply {
             text = "CONTROL CENTER"
             textSize = 14f
@@ -375,90 +411,110 @@ class MainActivity : AppCompatActivity() {
         }
         controlPanelContent.addView(title)
 
-        val profileRow = LinearLayout(this).apply {
+        val columns = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.TOP
         }
-        val profileButton = panelButton(
-            "Profile  ·  ${profileName(activeProfileId)}  ↻",
-            active = true,
-            minHeight = 48
-        ) { cycleProfile() }
-        profileRow.addView(profileButton, LinearLayout.LayoutParams(0, dp(48), 1f))
-        val editButton = panelButton("✎", active = false, minHeight = 48) {
-            renameProfile(activeProfileId)
-        }.apply { contentDescription = "Edit profile name" }
-        val editParams = LinearLayout.LayoutParams(dp(54), dp(48)).apply {
-            marginStart = dp(8)
+        val leftColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.TOP
         }
-        profileRow.addView(editButton, editParams)
-        controlPanelContent.addView(profileRow)
+        val powerButton = panelButton("⏻\nPower Off", minHeight = 190) {
+            closeControlPanel(restoreDockFocus = false)
+            showPowerActions()
+        }.apply { textSize = 19f }
+        leftColumn.addView(powerButton, LinearLayout.LayoutParams(dp(205), dp(190)))
+        val inputButton = panelButton("Inputs / Display", minHeight = 66) {
+            closeControlPanel(restoreDockFocus = false)
+            openInputDisplaySettings()
+        }
+        leftColumn.addView(inputButton, LinearLayout.LayoutParams(dp(205), dp(66)).apply {
+            topMargin = dp(8)
+        })
 
-        addPanelGridRow(
-            panelButton(
-                "Auto-Rotate Wallpaper\n${if (autoRotateEnabled()) "ON" else "OFF"}",
-                active = autoRotateEnabled()
-            ) {
-                setAutoRotateEnabled(!autoRotateEnabled())
-            },
-            panelButton(
-                "Kids / Guest PIN Lock\n${if (pinLockEnabled()) "ON" else "OFF"}",
-                active = pinLockEnabled()
-            ) {
-                togglePinLock()
-            }
-        )
-        val sleepMinutes = appPreferences().getInt(KEY_SLEEP_MINUTES, 0)
-        addPanelGridRow(
-            panelButton("Ambient Mode\nEnter now") {
-                closeControlPanel(restoreDockFocus = false)
-                startAmbientMode()
-            },
-            panelButton("Sleep Timer\n${sleepLabel(sleepMinutes)}", active = sleepMinutes > 0) {
-                cycleSleepTimer()
-            }
-        )
+        val rightColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.TOP
+        }
+        val wifiButton = panelButton("Wi-Fi\n${wifiStatus()}", minHeight = 66) {
+            closeControlPanel(restoreDockFocus = false)
+            openWifiSettings()
+        }
+        rightColumn.addView(wifiButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(66)
+        ))
+        val dndButton = panelButton(dndLabel(), active = isDndEnabled(), minHeight = 66) {
+            toggleDoNotDisturb()
+        }
+        rightColumn.addView(dndButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(66)
+        ).apply {
+            topMargin = dp(8)
+        })
+        val sleepButton = panelButton(
+            sleepTimerLabel(),
+            active = sleepTimerRemainingMillis() > 0,
+            minHeight = 66
+        ) {
+            cycleSleepTimer()
+        }
+        sleepTimerButton = sleepButton
+        rightColumn.addView(sleepButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(66)
+        ).apply {
+            topMargin = dp(8)
+        })
+        columns.addView(leftColumn)
+        columns.addView(rightColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(10)
+        })
+        controlPanelContent.addView(columns)
 
-        val actionButtons: List<Pair<String, () -> Unit>> = listOf(
-            "Wi-Fi\n${wifiStatus()}" to ::openWifiSettings,
-            "+ Add App" to ::showAppsManager,
-            "Wallpaper" to ::showWallpaperSwitcher,
-            "Refresh" to ::refreshWallpaper,
-            "Default" to ::openHomeAppSettings,
-            "Settings" to { openSystemSetting(Settings.ACTION_SETTINGS) },
-            "Launcher\nPrefs" to ::showLauncherPreferences
-        )
-        var row: LinearLayout? = null
-        actionButtons.forEachIndexed { index, (label, action) ->
-            if (index % 3 == 0) {
-                row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+        val accessories = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val accessoryButtons = listOf(
+            Triple("Bluetooth / Accessories", R.drawable.ic_gamepad) {
+                if (!openSystemSetting(Settings.ACTION_BLUETOOTH_SETTINGS) &&
+                    !openSystemSetting(Settings.ACTION_SETTINGS)
+                ) {
+                    showToast("Bluetooth settings are unavailable")
                 }
-                controlPanelContent.addView(row)
-            }
-            val button = panelButton(label, active = false, minHeight = 62) {
-                closeControlPanel(restoreDockFocus = false)
-                action()
-            }
-            val params = LinearLayout.LayoutParams(0, dp(62), 1f).apply {
-                setMargins(dp(4), dp(5), dp(4), dp(5))
-            }
-            row?.addView(button, params)
+            },
+            Triple("Accessibility", R.drawable.ic_accessibility) {
+                if (!openSystemSetting(Settings.ACTION_ACCESSIBILITY_SETTINGS) &&
+                    !openSystemSetting(Settings.ACTION_SETTINGS)
+                ) {
+                    showToast("Accessibility settings are unavailable")
+                }
+            },
+            Triple("Security / Privacy", R.drawable.ic_lock) {
+                if (!openSystemSetting(Settings.ACTION_SECURITY_SETTINGS) &&
+                    !openSystemSetting(Settings.ACTION_PRIVACY_SETTINGS) &&
+                    !openSystemSetting(Settings.ACTION_SETTINGS)
+                ) {
+                    showToast("Security settings are unavailable")
+                }
+            },
+            Triple("Search", R.drawable.ic_search) { openSearch() }
+        )
+        accessoryButtons.forEach { (description, icon, action) ->
+            accessories.addView(
+                panelIconButton(description, icon) {
+                    closeControlPanel(restoreDockFocus = false)
+                    action()
+                },
+                LinearLayout.LayoutParams(0, dp(50), 1f)
+            )
         }
-    }
-
-    private fun addPanelGridRow(first: TextView, second: TextView) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val params = LinearLayout.LayoutParams(0, dp(72), 1f).apply {
-            setMargins(dp(4), dp(5), dp(4), dp(5))
-        }
-        row.addView(first, params)
-        row.addView(second, params)
-        controlPanelContent.addView(row)
+        controlPanelContent.addView(accessories, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(50)
+        ).apply { topMargin = dp(10) })
     }
 
     private fun panelButton(
@@ -471,7 +527,7 @@ class MainActivity : AppCompatActivity() {
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
         setTextColor(Color.WHITE)
-        textSize = if (minHeight <= 50) 14f else 13f
+        textSize = 14f
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         setPadding(dp(7), dp(5), dp(7), dp(5))
         background = glassBackground(active)
@@ -480,15 +536,42 @@ class MainActivity : AppCompatActivity() {
         this.minHeight = dp(minHeight)
         setOnFocusChangeListener { view, focused ->
             view.applyTvOSFocus(focused, 1.05f)
+            background = glassBackground(active, focused)
             if (focused) view.playSoundEffect(SoundEffectConstants.CLICK)
         }
         setOnClickListener { action() }
     }
 
-    private fun glassBackground(active: Boolean) = GradientDrawable().apply {
-        cornerRadius = dp(18).toFloat()
-        setColor(if (active) 0xAA8BBFFF.toInt() else 0x66323D50)
-        setStroke(dp(1), if (active) 0xBFFFFFFF.toInt() else 0x66FFFFFF)
+    private fun panelIconButton(description: String, icon: Int, action: () -> Unit) =
+        android.widget.ImageButton(this).apply {
+            contentDescription = description
+            setImageResource(icon)
+            imageTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = glassBackground(active = false, circular = true)
+            isFocusable = true
+            isClickable = true
+            setOnFocusChangeListener { view, focused ->
+                view.applyTvOSFocus(focused, 1.05f)
+                background = glassBackground(active = false, focused = focused, circular = true)
+                if (focused) view.playSoundEffect(SoundEffectConstants.CLICK)
+            }
+            setOnClickListener { action() }
+        }
+
+    private fun glassBackground(
+        active: Boolean,
+        focused: Boolean = false,
+        circular: Boolean = false
+    ) = GradientDrawable().apply {
+        shape = if (circular) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
+        cornerRadius = if (circular) dp(25).toFloat() else dp(18).toFloat()
+        setColor(if (active) 0x66585858 else 0x80141418.toInt())
+        setStroke(
+            if (focused) dp(2) else dp(1),
+            if (focused) Color.WHITE else if (active) 0xAAFFFFFF.toInt() else 0x55FFFFFF
+        )
     }
 
     private fun toggleControlPanel() {
@@ -506,9 +589,7 @@ class MainActivity : AppCompatActivity() {
         controlPanel.scaleY = 0.94f
         controlScrim.animate().alpha(1f).setDuration(180).start()
         controlPanel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start()
-        controlPanelContent.getChildAt(1)?.let { profileRow ->
-            (profileRow as? ViewGroup)?.getChildAt(0)?.requestFocus()
-        }
+        focusFirstPanelTile()
     }
 
     private fun closeControlPanel(restoreDockFocus: Boolean) {
@@ -859,19 +940,85 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showWelcomeOverlay() {
+        val phrases = listOf(
+            "Welcome back",
+            "തിരികെ സ്വാഗതം",
+            "वापसी पर स्वागत है",
+            "மீண்டும் வருக",
+            "తిరిగి స్వాగతం",
+            "Bienvenido de nuevo",
+            "Bon retour",
+            "Bentornato",
+            "Willkommen zurück",
+            "おかえりなさい",
+            "다시 오신 것을 환영합니다",
+            "欢迎回来",
+            "أهلاً بعودتك",
+            "С возвращением",
+            "Bem-vindo de volta"
+        )
         welcomeOverlayRunnable?.let(handler::removeCallbacks)
         welcomeOverlay.animate().cancel()
         welcomeOverlay.alpha = 1f
         welcomeOverlay.visibility = View.VISIBLE
-        welcomeOverlayRunnable = Runnable {
-            welcomeOverlay.animate().alpha(0f).setDuration(600L)
-                .withEndAction {
-                    welcomeOverlay.visibility = View.GONE
-                    welcomeOverlay.alpha = 1f
+        welcomeOverlayText.animate().cancel()
+        welcomeOverlayText.text = phrases.first()
+        welcomeOverlayText.alpha = 0f
+        welcomeOverlayText.scaleX = 0.95f
+        welcomeOverlayText.scaleY = 0.95f
+        welcomeOverlayText.animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(350L).start()
+
+        var phraseIndex = 0
+        welcomeOverlayRunnable = object : Runnable {
+            override fun run() {
+                if (phraseIndex == phrases.lastIndex) {
+                    welcomeOverlay.animate().alpha(0f).setDuration(400L)
+                        .withEndAction {
+                            welcomeOverlay.visibility = View.GONE
+                            welcomeOverlay.alpha = 1f
+                            welcomeOverlayText.alpha = 1f
+                            welcomeOverlayRunnable = null
+                            focusFirstApp()
+                        }
+                        .start()
+                    return
                 }
-                .start()
+                welcomeOverlayText.animate().alpha(0f).setDuration(150L)
+                    .withEndAction {
+                        phraseIndex++
+                        welcomeOverlayText.text = phrases[phraseIndex]
+                        welcomeOverlayText.scaleX = 0.97f
+                        welcomeOverlayText.scaleY = 0.97f
+                        welcomeOverlayText.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                            .setDuration(260L)
+                            .start()
+                    }
+                    .start()
+                handler.postDelayed(this, 430L)
+            }
         }
-        handler.postDelayed(welcomeOverlayRunnable!!, 10_000L)
+        handler.postDelayed(welcomeOverlayRunnable!!, 430L)
+    }
+
+    private fun dismissWelcomeOverlay() {
+        welcomeOverlayRunnable?.let(handler::removeCallbacks)
+        welcomeOverlayRunnable = null
+        welcomeOverlayText.animate().cancel()
+        welcomeOverlay.animate().cancel()
+        welcomeOverlay.animate().alpha(0f).setDuration(400L)
+            .withEndAction {
+                welcomeOverlay.visibility = View.GONE
+                welcomeOverlay.alpha = 1f
+                welcomeOverlayText.alpha = 1f
+                focusFirstApp()
+            }
+            .start()
+    }
+
+    private fun focusFirstApp() {
+        rvDock.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+            ?: rvDock.requestFocus()
     }
 
     private fun registerScreenReceiver() {
@@ -1186,7 +1333,6 @@ class MainActivity : AppCompatActivity() {
             if (isHidden) "Show on Home" else "Hide from Home",
             if (isPinned) "Unpin from Dock" else "Pin to Dock",
             "Rename App",
-            "Customize Tile Color",
             "Move Left / Up",
             "Move Right / Down",
             "Launch App",
@@ -1212,12 +1358,11 @@ class MainActivity : AppCompatActivity() {
                         showToast(if (isPinned) "App unpinned" else "App pinned to Dock")
                     }
                     2 -> renameApp(app)
-                    3 -> chooseTileColor(app)
-                    4 -> moveApp(app, -1)
-                    5 -> moveApp(app, 1)
-                    6 -> launchApp(app)
-                    7 -> openAppInfo(packageName)
-                    8 -> uninstallApp(packageName)
+                    3 -> moveApp(app, -1)
+                    4 -> moveApp(app, 1)
+                    5 -> launchApp(app)
+                    6 -> openAppInfo(packageName)
+                    7 -> uninstallApp(packageName)
                 }
             }
             .setNegativeButton("Back", null)
@@ -1245,26 +1390,6 @@ class MainActivity : AppCompatActivity() {
                     refreshAppRows()
                     showToast("App name saved")
                 }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun chooseTileColor(app: ResolveInfo) {
-        val colors = arrayOf(
-            "Glass" to "#26FFFFFF",
-            "Ocean Blue" to "#553C8DFF",
-            "Aurora Violet" to "#557D55C7",
-            "Teal" to "#5535B9A6"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Tile Glass Style")
-            .setItems(colors.map { it.first }.toTypedArray()) { _, which ->
-                appPreferences().edit()
-                    .putString("color_${app.activityInfo.packageName}", colors[which].second)
-                    .apply()
-                refreshAppRows()
-                showToast("${colors[which].first} style applied")
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -1312,13 +1437,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun cycleSleepTimer() {
-        val options = intArrayOf(0, 5, 15, 30, 60)
+        val options = intArrayOf(0, 15, 30, 60, 90)
         val current = appPreferences().getInt(KEY_SLEEP_MINUTES, 0)
         val next = options[(options.indexOf(current).coerceAtLeast(0) + 1) % options.size]
-        appPreferences().edit().putInt(KEY_SLEEP_MINUTES, next).apply()
+        val editor = appPreferences().edit().putInt(KEY_SLEEP_MINUTES, next)
+        if (next == 0) {
+            editor.remove(KEY_SLEEP_DEADLINE)
+        } else {
+            editor.putLong(KEY_SLEEP_DEADLINE, System.currentTimeMillis() + next * 60_000L)
+        }
+        editor.apply()
         scheduleSleepTimer()
-        buildControlCenter()
-        showToast(if (next == 0) "Sleep timer off" else "Screen dim in $next minutes")
+        updateSleepTimerDisplay()
+        showToast(if (next == 0) "Sleep timer off" else "Sleep in $next minutes")
     }
 
     private fun resetIdleTimers() {
@@ -1339,15 +1470,59 @@ class MainActivity : AppCompatActivity() {
         sleepRunnable?.let(handler::removeCallbacks)
         sleepRunnable = null
         if (!activityResumed) return
-        val minutes = appPreferences().getInt(KEY_SLEEP_MINUTES, 0)
-        if (minutes <= 0) return
-        sleepRunnable = Runnable {
-            sleepOverlay.visibility = View.VISIBLE
-            sleepOverlay.alpha = 0f
-            sleepOverlay.animate().alpha(1f).setDuration(1_000L).start()
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val preferences = appPreferences()
+        var deadline = preferences.getLong(KEY_SLEEP_DEADLINE, 0L)
+        if (deadline <= 0L) {
+            val legacyMinutes = preferences.getInt(KEY_SLEEP_MINUTES, 0)
+            if (legacyMinutes <= 0) return
+            deadline = System.currentTimeMillis() + legacyMinutes * 60_000L
+            preferences.edit().putLong(KEY_SLEEP_DEADLINE, deadline).apply()
         }
-        handler.postDelayed(sleepRunnable!!, minutes * 60_000L)
+        sleepRunnable = Runnable {
+            val remaining = sleepTimerRemainingMillis()
+            if (remaining <= 0L) {
+                appPreferences().edit()
+                    .putInt(KEY_SLEEP_MINUTES, 0)
+                    .remove(KEY_SLEEP_DEADLINE)
+                    .apply()
+                sleepRunnable = null
+                updateSleepTimerDisplay()
+                enterSleepMode()
+            } else {
+                updateSleepTimerDisplay()
+                handler.postDelayed(sleepRunnable!!, minOf(1_000L, remaining))
+            }
+        }
+        handler.post(sleepRunnable!!)
+    }
+
+    private fun updateSleepTimerDisplay() {
+        val remaining = sleepTimerRemainingMillis()
+        sleepTimerButton?.apply {
+            text = sleepTimerLabel()
+            background = glassBackground(active = remaining > 0, focused = hasFocus())
+        }
+    }
+
+    private fun sleepTimerRemainingMillis(): Long =
+        (appPreferences().getLong(KEY_SLEEP_DEADLINE, 0L) - System.currentTimeMillis())
+            .coerceAtLeast(0L)
+
+    private fun sleepTimerLabel(): String {
+        val remaining = sleepTimerRemainingMillis()
+        val minutes = if (remaining == 0L) 0 else ((remaining + 59_999L) / 60_000L).toInt()
+        return if (minutes == 0) "Sleep Timer\nOff" else "Sleep Timer\n${minutes}m remaining"
+    }
+
+    private fun enterSleepMode() {
+        cancelIdleTimers()
+        ambientMode = true
+        uiOverlay.animate().cancel()
+        uiOverlay.visibility = View.INVISIBLE
+        sleepOverlay.visibility = View.VISIBLE
+        sleepOverlay.alpha = 0f
+        sleepOverlay.animate().alpha(1f).setDuration(700L).start()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun cancelIdleTimers() {
@@ -1379,36 +1554,139 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openWifiSettings() {
-        val opened = openSystemSetting(Settings.ACTION_WIFI_SETTINGS) ||
-            openSystemSetting(Settings.ACTION_WIRELESS_SETTINGS) ||
-            openSystemSetting(Settings.ACTION_SETTINGS)
-        if (!opened) showToast("Wi-Fi settings are unavailable")
+        if (!openSystemSetting(Settings.ACTION_WIFI_SETTINGS)) {
+            showToast("Wi-Fi settings are unavailable")
+        }
     }
 
     private fun wifiStatus(): String = try {
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        if (wifi.isWifiEnabled) "On" else "Off"
+        val activeNetwork = applicationContext
+            .getSystemService(ConnectivityManager::class.java)
+            ?.activeNetworkInfo
+        val connected = activeNetwork?.isConnected == true &&
+            activeNetwork.type == ConnectivityManager.TYPE_WIFI
+        if (!wifi.isWifiEnabled || !connected) {
+            "Disconnected"
+        } else {
+            val ssid = wifi.connectionInfo?.ssid
+                ?.removeSurrounding("\"")
+                ?.takeIf {
+                    it.isNotBlank() && it != WifiManager.UNKNOWN_SSID && it != "<unknown ssid>"
+                }
+            ssid ?: "Connected"
+        }
     } catch (_: SecurityException) {
-        "Status unavailable"
+        if (isNetworkConnected()) "Connected" else "Disconnected"
     }
 
-    private fun openHomeAppSettings() {
-        if (!openSystemSetting("android.settings.HOME_SETTINGS")) {
-            if (!openSystemSetting(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) {
-                openSystemSetting(Settings.ACTION_SETTINGS)
+    private fun isNetworkConnected(): Boolean = try {
+        getSystemService(ConnectivityManager::class.java)?.activeNetworkInfo?.isConnected == true
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private fun updateTopBarWifiStatus() {
+        findViewById<TextView>(R.id.btnWifi).contentDescription = "Wi-Fi: ${wifiStatus()}"
+        refreshControlCenter()
+    }
+
+    private fun openInputDisplaySettings() {
+        val opened = openSystemSetting("android.settings.TV_INPUT_SETTINGS") ||
+            openSystemSetting(Settings.ACTION_DISPLAY_SETTINGS) ||
+            openSystemSetting(Settings.ACTION_CAST_SETTINGS)
+        if (!opened) showToast("Input and display settings are unavailable")
+    }
+
+    private fun returnToHome() {
+        val intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!startIntentSafely(intent)) openHomeAppSettings()
+    }
+
+    private fun isDndEnabled(): Boolean = try {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.isNotificationPolicyAccessGranted &&
+            manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private fun dndLabel(): String =
+        "Do Not Disturb\n${if (isDndEnabled()) "ON" else "OFF"}"
+
+    private fun toggleDoNotDisturb() {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (!manager.isNotificationPolicyAccessGranted) {
+            if (!openSystemSetting(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) {
+                showToast("Do Not Disturb access settings are unavailable")
+            }
+            return
+        }
+        try {
+            manager.setInterruptionFilter(
+                if (isDndEnabled()) NotificationManager.INTERRUPTION_FILTER_ALL
+                else NotificationManager.INTERRUPTION_FILTER_NONE
+            )
+            refreshControlCenter()
+        } catch (_: SecurityException) {
+            if (!openSystemSetting(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) {
+                showToast("Do Not Disturb access is restricted")
             }
         }
     }
 
-    private fun openSystemSetting(action: String): Boolean =
-        try {
-            startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
-        } catch (_: SecurityException) {
-            false
+    private fun showPowerActions() {
+        val powerIntent = Intent("android.intent.action.ACTION_REQUEST_SHUTDOWN")
+            .putExtra("android.intent.extra.KEY_CONFIRM", true)
+        if (startIntentSafely(powerIntent)) return
+        AlertDialog.Builder(this)
+            .setTitle("Power Off")
+            .setItems(arrayOf("Sleep / Screensaver", "System Power Settings")) { _, which ->
+                if (which == 0) {
+                    enterSleepMode()
+                } else if (!openSystemSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS) &&
+                    !openSystemSetting(Settings.ACTION_SETTINGS)
+                ) {
+                    showToast("System settings are unavailable")
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openSearch() {
+        if (!startIntentSafely(Intent(Intent.ACTION_SEARCH))) {
+            if (!startIntentSafely(
+                    Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q="))
+                )
+            ) {
+                showToast("Search is unavailable")
+            }
         }
+    }
+
+    private fun openHomeAppSettings() {
+        if (!openSystemSetting("android.settings.HOME_SETTINGS") &&
+            !openSystemSetting(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS) &&
+            !openSystemSetting(Settings.ACTION_SETTINGS)
+        ) {
+            showToast("Home settings are unavailable")
+        }
+    }
+
+    private fun openSystemSetting(action: String): Boolean =
+        startIntentSafely(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
+    private fun startIntentSafely(intent: Intent): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
 
     private fun persistUriPermission(uri: Uri) {
         try {
@@ -1439,7 +1717,16 @@ class MainActivity : AppCompatActivity() {
         ) ?: info.loadLabel(packageManager).toString()
 
     private fun refreshControlCenter() {
-        if (controlPanelOpen) buildControlCenter()
+        if (controlPanelOpen) {
+            buildControlCenter()
+            focusFirstPanelTile()
+        }
+    }
+
+    private fun focusFirstPanelTile() {
+        val columns = controlPanelContent.getChildAt(1) as? ViewGroup ?: return
+        val leftColumn = columns.getChildAt(0) as? ViewGroup ?: return
+        leftColumn.getChildAt(0)?.requestFocus()
     }
 
     private fun sleepLabel(minutes: Int) = if (minutes == 0) "Off" else "${minutes}m"

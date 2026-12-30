@@ -7,29 +7,39 @@
     android:clickable="true"
     android:clipChildren="false"
     android:clipToPadding="false"
+    android:clipToOutline="true"
     android:focusable="true">
 
     <ImageView
         android:id="@+id/imgBanner"
-        android:layout_width="match_parent"
-        android:layout_height="76dp"
-        android:layout_gravity="top"
-        android:background="#26FFFFFF"
-        android:padding="12dp"
+        android:layout_width="68dp"
+        android:layout_height="68dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="5dp"
         android:scaleType="fitCenter" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="38dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/card_label_scrim" />
 
     <TextView
         android:id="@+id/tvAppName"
         android:layout_width="match_parent"
-        android:layout_height="24dp"
+        android:layout_height="27dp"
         android:layout_gravity="bottom"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
         android:paddingStart="6dp"
         android:paddingEnd="6dp"
+        android:shadowColor="#99000000"
+        android:shadowDx="0"
+        android:shadowDy="1"
+        android:shadowRadius="3"
         android:textColor="#FFFFFFFF"
-        android:textSize="11sp"
+        android:textSize="12sp"
         android:textStyle="bold" />
 
     <TextView
